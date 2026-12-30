@@ -6,10 +6,11 @@
 //! is applied to the `ConnectionManager`, which ignores a configuration older than the one it
 //! runs. Nothing is applied when a step fails, so a failed save keeps the previous behaviour.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use crate::auto_reply::AutoReplyConfig;
-use crate::config_store::{ConfigStore, RevisionedConfig};
+use crate::config_store::{ConfigStore, ImportSummary, RevisionedConfig};
 use crate::ids::{ConnectionId, SessionId};
 use crate::models::{ConnectRequest, ConnectionSpec, LogLevel, SendRequest};
 use crate::reporting::Logger;
@@ -110,6 +111,26 @@ pub async fn save_templates(
 ) -> Result<Arc<RevisionedConfig>, String> {
     let config = store.save_templates(templates).await?;
     Ok(apply_rules(manager, config).await)
+}
+
+/// Result of `import_templates`: the new effective configuration and what the import changed.
+#[derive(Debug, serde::Serialize)]
+pub struct TemplateImport {
+    pub config: Arc<RevisionedConfig>,
+    #[serde(flatten)]
+    pub summary: ImportSummary,
+}
+
+/// Merges a template file in the library (all or nothing, refused when a rule would break) and
+/// refreshes the running rules.
+pub async fn import_templates(
+    store: &ConfigStore,
+    manager: &ConnectionManager,
+    source: &Path,
+) -> Result<TemplateImport, String> {
+    let (config, summary) = store.import_templates(source).await?;
+    let config = apply_rules(manager, config).await;
+    Ok(TemplateImport { config, summary })
 }
 
 pub async fn save_auto_reply(

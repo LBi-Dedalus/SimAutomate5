@@ -9,7 +9,7 @@ use super::document::{config_path, CONFIG_FILE_NAME, TEMP_COUNTER};
 use super::validation::validate_templates;
 use super::*;
 use crate::auto_reply::{AutoReplyAction, AutoReplyTrigger, RawAutoReplyConfig, RawAutoReplyRule};
-use crate::templates::{AutobuildMode, TemplateVariable};
+use crate::templates::{AutobuildMode, TemplateId, TemplateVariable};
 
 // The tests do not care about revisions: these shadow the file functions with revision 0.
 fn load_from(path: &Path) -> Result<RevisionedConfig, String> {
@@ -469,4 +469,217 @@ fn invalid_rules_cannot_become_a_config() {
         rules: vec![rule],
     };
     assert!(raw.parse().is_err());
+}
+
+/// Writes `content` as an import file next to the (not yet existing) config of a fresh store.
+fn import_setup(label: &str, content: &str) -> (PathBuf, ConfigStore, PathBuf) {
+    let dir = temp_dir(label);
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("import.json");
+    fs::write(&source, content).unwrap();
+    let store = ConfigStore::new(config_path(&dir));
+    (dir, store, source)
+}
+
+#[tokio::test]
+async fn import_replaces_by_name_keeping_ids_and_adds_the_others_with_fresh_ids() {
+    // The ids of the file are ignored, even when they clash with a saved template or are invalid.
+    let (dir, store, source) = import_setup(
+        "import-merge",
+        r#"[
+            {"id":"b","name":" Name a ","payload":"NEW A","description":"d","autobuild":true,"autobuild_no_etb":true,
+             "variables":[{"name":"Y","default":"é"}]},
+            {"id":7,"name":"Fresh","payload":"F"},
+            {"name":"name b","payload":"other case"}
+        ]"#,
+    );
+    store.save_templates(&with_builtins(&[sample("a"), sample("b")])).await.unwrap();
+    let (config, summary) = store.import_templates(&source).await.unwrap();
+
+    assert_eq!(summary.replaced, vec![TemplateId::from("a")]);
+    assert_eq!(summary.added.len(), 2);
+    let n = builtin_templates().len();
+    assert_eq!(config.templates.len(), n + 4);
+    let a = &config.templates[n];
+    assert_eq!((a.id.as_str(), a.name.as_str(), a.payload.as_str()), ("a", "Name a", "NEW A"));
+    assert_eq!(a.description, "d");
+    assert_eq!(a.autobuild, AutobuildMode::Enabled { no_etb: true });
+    assert_eq!(a.variables[0].default, "é");
+    assert_eq!(config.templates[n + 1], sample("b"));
+    assert_eq!(config.templates[n + 2].name, "Fresh");
+    let ids: std::collections::HashSet<_> = config.templates.iter().map(|t| &t.id).collect();
+    assert_eq!(ids.len(), n + 4);
+    assert_eq!(load_from(&config_path(&dir)).unwrap().templates, config.templates);
+    let _ = fs::remove_dir_all(dir);
+}
+
+fn with_builtins(extra: &[Template]) -> Vec<Template> {
+    [builtin_templates(), extra.to_vec()].concat()
+}
+
+#[tokio::test]
+async fn import_into_an_unsaved_library_keeps_the_builtins_and_default_rules() {
+    let (dir, store, source) = import_setup(
+        "import-builtins",
+        "\u{feff}[{\"name\":\"ASTM ENQ\",\"payload\":\"<ENQ><CR>\"},{\"name\":\"N\",\"payload\":\"p\"}]",
+    );
+    let (config, summary) = store.import_templates(&source).await.unwrap();
+    assert_eq!(summary.replaced, vec![TemplateId::from("builtin-astm-enq")]);
+    assert_eq!(config.templates.len(), builtin_templates().len() + 1);
+    assert_eq!(config.auto_reply, default_auto_reply());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn an_export_with_duplicate_names_round_trips_and_restores_every_field() {
+    let (dir, store, _) = import_setup("export-roundtrip", "");
+    let mut twin = sample("twin");
+    twin.name = sample("a").name;
+    twin.payload = "<STX>é\n\"{{X}}\"".to_string();
+    twin.description = "desc".to_string();
+    twin.autobuild = AutobuildMode::Disabled { retained_no_etb: true };
+    let library = with_builtins(&[sample("a"), twin]);
+    store.save_templates(&library).await.unwrap();
+    let target = dir.join("export.json");
+    assert_eq!(store.export_templates(&target).await.unwrap(), library.len());
+
+    let (config, summary) = store.import_templates(&target).await.unwrap();
+    assert_eq!(config.templates, library);
+    assert!(summary.added.is_empty());
+
+    // In another library both twins are added, with their own ids.
+    let other = ConfigStore::new(config_path(&dir.join("other")));
+    let (config, summary) = other.import_templates(&target).await.unwrap();
+    assert_eq!(summary.added.len(), 2);
+    let strip = |list: &[Template]| -> Vec<Template> {
+        list.iter().cloned().map(|t| Template { id: "".into(), ..t }).collect()
+    };
+    assert_eq!(strip(&config.templates), strip(&library));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn export_offers_the_builtins_and_refuses_the_config_file() {
+    let (dir, store, _) = import_setup("export-builtins", "");
+    let target = dir.join("export.json");
+    assert_eq!(store.export_templates(&target).await.unwrap(), builtin_templates().len());
+    assert!(!config_path(&dir).exists(), "exporting saves nothing");
+
+    assert!(store.export_templates(&config_path(&dir)).await.is_err());
+    store.save_templates(&with_builtins(&[sample("a")])).await.unwrap();
+    let before = fs::read_to_string(config_path(&dir)).unwrap();
+    let err = store.export_templates(&dir.join(".").join(CONFIG_FILE_NAME)).await.unwrap_err();
+    assert!(err.contains("configuration file"), "{err}");
+    assert_eq!(fs::read_to_string(config_path(&dir)).unwrap(), before);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn export_refuses_every_spelling_of_a_config_file_that_does_not_exist_yet() {
+    let (dir, store, _) = import_setup("export-absent-config", "");
+    let folder = dir.file_name().unwrap();
+    for target in [
+        dir.join("CONFIG.json"),
+        dir.join("..").join(folder).join("Config.JSON"),
+        dir.join("config.json."),
+    ] {
+        let result = store.export_templates(&target).await;
+        assert!(result.is_err(), "{}", target.display());
+        assert!(!config_path(&dir).exists());
+    }
+    // The same name in another folder is fine.
+    let other = dir.join("other");
+    fs::create_dir_all(&other).unwrap();
+    store.export_templates(&other.join("config.json")).await.unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_file_that_could_not_be_imported_back_is_not_exported() {
+    let dir = temp_dir("export-size");
+    let target = dir.join("export.json");
+    let mut big = sample("a");
+    // Several base64 images: a realistic library must fit.
+    big.payload = "A".repeat(12 * 1024 * 1024);
+    transfer::write_export(&target, &config_path(&dir), &[big.clone()]).unwrap();
+    assert_eq!(transfer::read_import(&target).unwrap()[0].payload, big.payload);
+
+    fs::remove_file(&target).unwrap();
+    big.payload = "A".repeat(transfer::MAX_FILE_BYTES as usize);
+    let err = transfer::write_export(&target, &config_path(&dir), &[big]).unwrap_err();
+    assert!(err.contains("too large"), "{err}");
+    assert!(!target.exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn an_import_refuses_templates_and_variables_that_are_not_objects() {
+    let (dir, store, source) = import_setup("import-positional", "");
+    for content in [
+        r#"[["ignored","ASTM ENQ","","replacement",[],false,false]]"#,
+        r#"[{"name":"N","payload":"{{X}}","variables":[["X","1"]]}]"#,
+    ] {
+        fs::write(&source, content).unwrap();
+        let err = store.import_templates(&source).await.unwrap_err();
+        assert!(err.contains("must be a JSON object"), "{err}");
+    }
+    assert!(!config_path(&dir).exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn an_invalid_import_changes_nothing() {
+    let (dir, store, source) = import_setup("import-invalid", "");
+    let saved = store.save_templates(&with_builtins(&[sample("a")])).await.unwrap();
+    let before = fs::read_to_string(config_path(&dir)).unwrap();
+    let good = r#"{"name":"Name a","payload":"changed"}"#;
+    let long = format!(r#"[{{"name":"n","payload":"p","variables":"{}"}}]"#, "é".repeat(5000));
+    let cases = [
+        ("", "not valid JSON"),
+        ("{ nope", "not valid JSON"),
+        (r#"{"templates":[]}"#, "JSON array"),
+        ("[]", "no templates"),
+        ("[1]", "template #1"),
+        (&format!(r#"[{good},{{"name":"x"}}]"#), "template #2: missing field `payload`"),
+        (&format!(r#"[{good},{{"name":"x","payload":"p","extra":1}}]"#), "unknown field"),
+        (&format!(r#"[{good},{{"name":"  ","payload":"p"}}]"#), "name must not be empty"),
+        (
+            &format!(r#"[{good},{{"name":"x","payload":"p","variables":[{{"name":"1 x"}}]}}]"#),
+            "invalid variable name",
+        ),
+        (&long, "template #1"),
+    ];
+    for (content, expected) in cases {
+        fs::write(&source, content).unwrap();
+        let err = store.import_templates(&source).await.unwrap_err();
+        assert!(err.contains(expected), "{err}");
+        assert!(err.chars().count() <= 301);
+    }
+    fs::write(&source, b"[\"\xff\"]").unwrap();
+    assert!(store.import_templates(&source).await.is_err());
+    let file = fs::File::create(&source).unwrap();
+    file.set_len(transfer::MAX_FILE_BYTES + 1).unwrap();
+    drop(file);
+    let err = store.import_templates(&source).await.unwrap_err();
+    assert!(err.contains("too large"), "{err}");
+    assert!(store.import_templates(&dir.join("absent.json")).await.is_err());
+
+    // A template used by a rule may not be replaced by one the rule cannot fill in.
+    fs::write(
+        &source,
+        format!(r#"[{good},{{"name":"HL7 ACK^O21 - Acknowledgement","payload":"{{{{BAD"}}]"#),
+    )
+    .unwrap();
+    let err = store.import_templates(&source).await.unwrap_err();
+    assert!(err.contains("Refused"), "{err}");
+
+    assert_eq!(fs::read_to_string(config_path(&dir)).unwrap(), before);
+    assert_eq!(store.load().await.unwrap(), saved);
+
+    // A corrupt config is never overwritten.
+    fs::write(&source, format!("[{good}]")).unwrap();
+    fs::write(config_path(&dir), "{ broken").unwrap();
+    assert!(store.import_templates(&source).await.is_err());
+    assert_eq!(fs::read_to_string(config_path(&dir)).unwrap(), "{ broken");
+    let _ = fs::remove_dir_all(dir);
 }

@@ -21,11 +21,12 @@
 //! and do no locking: they are private building blocks, so every access goes through the store.
 //!
 //! Layout: `model` (types), `document` (JSON parsing and atomic write), `validation`,
-//! `defaults` (built-ins).
+//! `defaults` (built-ins), `transfer` (template import and export).
 
 mod defaults;
 mod document;
 mod model;
+mod transfer;
 mod validation;
 
 use std::{
@@ -40,10 +41,11 @@ use crate::templates::Template;
 pub(crate) use defaults::builtin_templates;
 pub(crate) use document::config_path;
 pub use model::RevisionedConfig;
+pub use transfer::ImportSummary;
 
 use defaults::default_auto_reply_for;
 use document::{read_config, write_root, ConfigDocument, AUTO_REPLY_KEY, TEMPLATES_KEY};
-use validation::{compile_at, first_rule_missing_template, validate_templates};
+use validation::{compile_at, compile_with, first_rule_missing_template, validate_templates};
 
 /// The config file and the current configuration, behind the lock serializing access to it
 /// (managed separately from the `ConnectionManager`).
@@ -82,6 +84,40 @@ impl ConfigStore {
     ) -> Result<Arc<RevisionedConfig>, String> {
         self.save_with(|path, revision| save_templates_to(path, revision, templates))
             .await
+    }
+
+    /// Writes the effective templates (built-ins included while none are saved) to `target`
+    /// and returns how many were written.
+    pub async fn export_templates(&self, target: &Path) -> Result<usize, String> {
+        let config = self.load().await?;
+        transfer::write_export(target, &self.path, &config.templates)?;
+        Ok(config.templates.len())
+    }
+
+    /// Merges the templates of the file `source` in the library, all of them or none.
+    pub async fn import_templates(
+        &self,
+        source: &Path,
+    ) -> Result<(Arc<RevisionedConfig>, ImportSummary), String> {
+        let imported = transfer::read_import(source)?;
+        let mut summary = ImportSummary::default();
+        let config = self
+            .save_with(|path, revision| {
+                let ConfigDocument {
+                    mut templates,
+                    auto_reply,
+                    ..
+                } = read_config(path)?;
+                summary = transfer::merge_import(&mut templates, imported);
+                // A save falls back to no rules at all when the unsaved default rules stop
+                // working: an import must not turn automatic replies off that way.
+                compile_with(&auto_reply, &templates).map_err(|err| {
+                    format!("Refused: the auto reply rules would no longer work: {err}")
+                })?;
+                save_templates_to(path, revision, &templates)
+            })
+            .await?;
+        Ok((config, summary))
     }
 
     pub async fn save_auto_reply(

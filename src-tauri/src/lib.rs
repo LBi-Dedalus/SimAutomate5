@@ -9,6 +9,7 @@ mod models;
 mod protocol;
 mod reporting;
 mod session_commands;
+mod template_files;
 mod templates;
 mod translate;
 mod transport;
@@ -161,6 +162,7 @@ fn resolve_config_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -198,6 +200,8 @@ pub fn run() {
             log_frontend,
             load_config,
             save_templates,
+            template_files::export_templates,
+            template_files::import_templates,
             save_auto_reply,
             set_auto_reply_enabled,
         ])

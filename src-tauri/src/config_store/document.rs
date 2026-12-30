@@ -91,7 +91,7 @@ pub(super) fn write_root(path: &Path, root: Map<String, Value>) -> Result<(), St
 }
 
 /// Writes next to the target then replaces it (rename replaces on Windows too).
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path
         .parent()
         .ok_or_else(|| format!("{} has no parent directory", path.display()))?;

@@ -1117,3 +1117,179 @@ test("a search that excludes the open template still lists it, so it stays delet
   delBtn().fire("click");
   await tick();
 });
+
+// ── Import / export (settings dialog) ──
+
+const settings = async () => {
+  if (!getNode("settings-dialog").showModal) {
+    const dialog = getNode("settings-dialog");
+    dialog.showModal = () => (dialog.open = true);
+    await import("../src/settings/settings.js");
+  }
+  return window.actions.settings;
+};
+const settingsResult = () => getNode("settings-result");
+let importRevision = 1000;
+const imported = (templates, added, replaced, rules = []) => ({
+  config: { revision: ++importRevision, templates, auto_reply: { enabled: true, rules } },
+  added,
+  replaced,
+});
+
+test("import refreshes the list, the open template and the auto reply picker, and reports the counts", async () => {
+  await boot();
+  const actions = await settings();
+  const { getSavedTemplates } = await import("../src/templates/template-store.js");
+  const { getConfirmedAutoReply } = await import("../src/autoreply/autoreply-store.js");
+  open("Alpha");
+  const next = [
+    { ...SEED[0], payload: "IMPORTED {{X}}", variables: [{ name: "X", default: "9" }] },
+    SEED[1],
+    { id: "c", name: "Gamma", payload: "G", variables: [] },
+  ];
+  ipc.handler = async (cmd) => (cmd === "import_templates" ? imported(next, ["c"], ["a"]) : undefined);
+  await actions.importTemplates();
+
+  assert.equal(settingsResult().textContent, "Imported 2 templates: 1 added, 1 overwritten.");
+  assert.equal(settingsResult().className, "ok");
+  assert.ok(cardNamed("Gamma"));
+  assert.equal(getNode("tpl-payload").value, "IMPORTED {{X}}");
+  assert.equal(getNode("tpl-vars").find((n) => n.tag === "input")[0].value, "9", "old live values are dropped");
+  assert.equal(getNode("tpl-dirty").hidden, true);
+  assert.deepEqual(getSavedTemplates().map((t) => t.name), ["Alpha", "Beta", "Gamma"]);
+  assert.equal(getConfirmedAutoReply().revision, importRevision);
+
+  // A later save starts from the imported library.
+  getNode("tpl-payload").type("EDITED");
+  getNode("tpl-save").fire("click");
+  await tick();
+  assert.deepEqual(savedOk().at(-1).args.templates.map((t) => t.id), ["a", "b", "c"]);
+});
+
+test("import keeps the unsaved edits of an overwritten template; discarding shows the imported version", async () => {
+  await boot();
+  const actions = await settings();
+  open("Alpha");
+  getNode("tpl-payload").type("MY EDIT");
+  const next = [{ ...SEED[0], payload: "IMPORTED", variables: [] }, SEED[1]];
+  ipc.handler = async (cmd) => (cmd === "import_templates" ? imported(next, [], ["a"]) : undefined);
+  await actions.importTemplates();
+  assert.equal(getNode("tpl-payload").value, "MY EDIT");
+  assert.equal(getNode("tpl-dirty").hidden, false);
+  assert.match(settingsResult().textContent, /unsaved changes to “Alpha” were kept/);
+
+  open("Beta");
+  getNode("tpl-guard-discard").fire("click");
+  open("Alpha");
+  assert.equal(getNode("tpl-payload").value, "IMPORTED");
+});
+
+test("import keeps an unsaved variable value even when the imported payload equals the edited one", async () => {
+  await boot();
+  const actions = await settings();
+  open("Beta");
+  getNode("tpl-payload").type("BETA {{NEW}}");
+  const input = () => getNode("tpl-vars").find((n) => n.tag === "input")[0];
+  input().value = "typed";
+  input().fire("input");
+  await tick();
+  const next = [SEED[0], { ...SEED[1], payload: "BETA {{NEW}}", variables: [{ name: "NEW", default: "file" }] }];
+  ipc.handler = async (cmd) => (cmd === "import_templates" ? imported(next, [], ["b"]) : undefined);
+  await actions.importTemplates();
+  assert.equal(input().value, "typed");
+  assert.equal(getNode("tpl-dirty").hidden, false, "still an unsaved change");
+  assert.match(settingsResult().textContent, /unsaved changes to “Beta” were kept/);
+
+  open("Alpha");
+  assert.equal(guard().hidden, false);
+  getNode("tpl-guard-discard").fire("click");
+  open("Beta");
+  assert.equal(input().value, "file");
+
+  // A value that was saved, or that equals the imported one, is not an unsaved change.
+  getNode("tpl-payload").type("BETA {{NEW}}{{MORE}}");
+  const again = [SEED[0], { ...next[1], payload: "BETA {{NEW}}{{MORE}}", variables: [{ name: "NEW", default: "v2" }, { name: "MORE", default: "m" }] }];
+  ipc.handler = async (cmd) => (cmd === "import_templates" ? imported(again, [], ["b"]) : undefined);
+  await actions.importTemplates();
+  assert.equal(input().value, "v2");
+  assert.equal(getNode("tpl-dirty").hidden, true);
+});
+
+test("a failed or cancelled import changes nothing and unlocks the editor", async () => {
+  await boot();
+  const actions = await settings();
+  open("Alpha");
+  ipc.handler = async (cmd) => {
+    if (cmd === "import_templates") throw "template #2: name must not be empty SECRET";
+  };
+  await actions.importTemplates();
+  assert.equal(settingsResult().className, "error");
+  assert.match(settingsResult().textContent, /^Import failed: template #2/);
+  const logged = ipc.calls.filter((c) => c.cmd === "log_frontend").at(-1).args.entry.message;
+  assert.doesNotMatch(logged, /SECRET/, "file content is not logged");
+  assert.equal(cards().length, 2);
+
+  ipc.handler = async () => null;
+  await actions.importTemplates();
+  assert.equal(settingsResult().hidden, true, "cancelling is silent and clears the old error");
+  assert.equal(getNode("tpl-payload").readOnly, false);
+  assert.equal(getNode("tpl-save").disabled, false);
+});
+
+test("import waits for a pending variable save, locks the editor and runs once", async () => {
+  await boot();
+  const actions = await settings();
+  open("Beta"); // the draft left by the previous test is reopened from the seed
+  open("Alpha");
+  const save = deferred();
+  const pick = deferred();
+  ipc.handler = (cmd) => (cmd === "save_templates" ? save.promise : cmd === "import_templates" ? pick.promise : Promise.resolve());
+  ipc.calls = [];
+  const input = getNode("tpl-vars").find((n) => n.tag === "input")[0];
+  input.value = "42";
+  input.fire("input");
+  const running = actions.importTemplates();
+  void actions.importTemplates();
+  await tick();
+  const imports = () => ipc.calls.filter((c) => c.cmd === "import_templates").length;
+  assert.equal(imports(), 0);
+  save.resolve(undefined);
+  await tick();
+  assert.equal(imports(), 1);
+  assert.equal(getNode("tpl-payload").readOnly, true);
+  assert.equal(getNode("tpl-save").disabled, true);
+  pick.resolve(null);
+  await running;
+  assert.equal(getNode("tpl-payload").readOnly, false);
+});
+
+test("export reports the file and warns that unsaved changes are not in it", async () => {
+  await boot();
+  const actions = await settings();
+  ipc.handler = async (cmd) => (cmd === "export_templates" ? { count: 1, path: "C:\\t.json" } : undefined);
+  await actions.exportTemplates();
+  assert.equal(settingsResult().textContent, "Exported 1 template to C:\\t.json");
+  open("Alpha");
+  getNode("tpl-payload").type("EDIT");
+  await actions.exportTemplates();
+  assert.match(settingsResult().textContent, /Unsaved changes .* not included/);
+  actions.open();
+  assert.equal(getNode("settings-dialog").open, true);
+  assert.equal(settingsResult().hidden, true, "opening starts without an old result");
+});
+
+test("import and export are refused while the library could not be loaded", async () => {
+  await boot();
+  const actions = await settings();
+  ipc.handler = async (cmd) => {
+    if (cmd === "load_config") throw "boom";
+  };
+  getNode("tpl-banner-retry").fire("click");
+  await tick();
+  ipc.calls = [];
+  await actions.importTemplates();
+  assert.match(settingsResult().textContent, /Import failed: .*could not be loaded \(boom\)/);
+  await actions.exportTemplates();
+  assert.equal(settingsResult().className, "error");
+  assert.equal(ipc.calls.some((c) => /_templates$/.test(c.cmd)), false);
+});
