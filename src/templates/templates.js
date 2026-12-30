@@ -848,11 +848,12 @@ function renderList() {
   list.replaceChildren();
   deleteButton = null;
 
+  // Titles only: payloads (e.g. base64 images) would match almost any number.
   // The open template stays listed so its ✕ is always reachable.
   const matches = (t) =>
     query === "" ||
     draft?.id === t.id ||
-    `${t.name}\n${t.payload}`.toLowerCase().includes(query);
+    t.name.toLowerCase().includes(query);
 
   const rows = templates.filter(matches);
   if (draft?.isNew) rows.unshift(draft);
