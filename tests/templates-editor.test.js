@@ -783,6 +783,28 @@ test("save, delete and send show no confirmation banner and clear a previous err
   assert.equal(getNode("tpl-banner").hidden, true, "delete: no banner");
 });
 
+test("clearing a variable warns without blocking preview, send or composer load", async () => {
+  const { store, ids } = await twoSessions();
+  store.select(ids[0]);
+  await openFresh("Alpha");
+  const input = () => getNode("tpl-vars").find((n) => n.tag === "input")[0];
+  typeVar(input(), "");
+  await tick();
+  assert.equal(getNode("tpl-validity").textContent, "Empty variables: X.");
+  assert.equal(getNode("tpl-preview").text, "ALPHA ");
+  getNode("tpl-send").fire("click");
+  await tick();
+  assert.equal(sends().at(-1).args.payload.message, "ALPHA ");
+  showView("templates", { force: true });
+  getNode("tpl-load").fire("click");
+  await tick();
+  assert.equal(store.get(ids[0]).draft, "ALPHA ");
+  showView("templates", { force: true });
+  typeVar(input(), "42");
+  assert.match(getNode("tpl-validity").textContent, /Ready/);
+  await tick();
+});
+
 test("changing a variable value persists it without dirtying, guarding or locking the editor", async () => {
   await boot();
   open("Alpha");

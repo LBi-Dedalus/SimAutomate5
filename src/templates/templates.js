@@ -1031,6 +1031,9 @@ function renderPreview(result) {
   if (draft.payload === "") {
     validity.className = "warn";
     validity.textContent = "Empty payload: nothing to send.";
+  } else if (resolved.ok && resolved.empty.length) {
+    validity.className = "warn";
+    validity.textContent = `Empty variables: ${resolved.empty.join(", ")}.`;
   } else if (resolved.ok) {
     validity.className = "ok";
     validity.textContent = "✓ Ready";

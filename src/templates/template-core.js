@@ -3,7 +3,7 @@
 // Variables use the {{NAME}} syntax, which is distinct from control tokens such
 // as <VT> or <CR>. NOW and CONTROL_ID are automatic: they are resolved ONCE per
 // explicit load/send (see makeContext) and the very same resolved string is shown
-// in the preview and sent. Every other variable is manual and must have a value.
+// in the preview and sent. Manual variables may be empty.
 
 export const AUTO_VARIABLES = ["NOW", "CONTROL_ID"];
 
@@ -53,11 +53,12 @@ export function makeContext(date = new Date()) {
 
 /**
  * Single-pass interpolation (resolved values are never re-interpolated).
- * Returns { text, missing, errors, ok }. Unresolved placeholders stay visible in text.
+ * Empty manual values are advisory; unresolved placeholders stay visible in text.
  */
 export function resolveTemplate(payload, manualValues, context) {
   const source = String(payload);
   const missing = [];
+  const empty = [];
   const errors = [];
 
   const stray = source.replace(VARIABLE_RE, "");
@@ -68,16 +69,14 @@ export function resolveTemplate(payload, manualValues, context) {
   }
 
   const text = source.replace(VARIABLE_RE, (whole, name) => {
-    let value;
-    if (isAutoVariable(name)) {
-      value = context[name];
-    } else {
-      value = manualValues[name];
-    }
-    if (value === undefined || value === "") {
+    const automatic = isAutoVariable(name);
+    const values = automatic ? context : manualValues;
+    const value = Object.hasOwn(values, name) ? values[name] : undefined;
+    if (value === undefined || (automatic && value === "")) {
       if (!missing.includes(name)) missing.push(name);
       return whole;
     }
+    if (value === "" && !empty.includes(name)) empty.push(name);
     if (/[\r\n]/.test(value)) {
       const message = `Value of ${name} contains a line break (it would split the frame).`;
       if (!errors.includes(message)) errors.push(message);
@@ -89,12 +88,12 @@ export function resolveTemplate(payload, manualValues, context) {
   if (missing.length > 0) {
     errors.push(`Unresolved variable(s): ${missing.join(", ")}.`);
   }
-  return { text, missing, errors, ok: errors.length === 0 };
+  return { text, missing, empty, errors, ok: errors.length === 0 };
 }
 
 /** Values map of a template's manual variables (their stored defaults). */
 export function manualValues(variables) {
-  const values = {};
+  const values = Object.create(null);
   for (const variable of variables) values[variable.name] = variable.default;
   return values;
 }

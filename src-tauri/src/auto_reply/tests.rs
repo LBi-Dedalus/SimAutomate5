@@ -698,12 +698,19 @@ fn request_control_id_is_echoed_byte_for_byte_even_when_not_utf8() {
 // ── Template compilation ───────────────────────────────────────────────
 
 #[test]
+fn template_empty_defaults_preserve_field_separators_without_empty_frames() {
+    let template = tpl("t", "{{X}}\nA|{{X}}|B", &[("X", "")]);
+    let frames = template_reply_frames(template, &msg("ADT^A01", "REQ1", ""));
+    assert_eq!(frames, vec![b"A||B".to_vec()]);
+}
+
+#[test]
 fn template_problems_are_rejected_at_compile_time_naming_the_rule() {
     let cases: Vec<(Template, &str)> = vec![
         (tpl("t", "A {{BROKEN", &[]), "malformed"),
         (tpl("t", "A }} B", &[]), "malformed"),
         (tpl("t", "A {{X}}", &[]), "unresolved"),
-        (tpl("t", "A {{X}}", &[("X", "")]), "unresolved"),
+        (tpl("t", "{{X}}", &[("X", "")]), "empty"),
         (tpl("t", "A {{X}}", &[("X", "a\nb")]), "line break"),
         (tpl("t", "", &[]), "empty"),
     ];

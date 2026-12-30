@@ -353,9 +353,9 @@ fn template_edit_or_delete_that_breaks_a_rule_is_refused_and_file_untouched() {
         err,
         "Refused: the template \"a\" is used by the auto reply rule \"Rule r1\""
     );
-    // Breaking it: a variable without a default value.
+    // Breaking it: a missing variable definition.
     let mut broken = sample("a");
-    broken.variables[0].default = String::new();
+    broken.variables.clear();
     let err = save_templates_to(&path, &[broken, sample("b")]).unwrap_err();
     assert!(
         err.starts_with("Refused: the auto reply rules would no longer work: ")
@@ -364,6 +364,10 @@ fn template_edit_or_delete_that_breaks_a_rule_is_refused_and_file_untouched() {
         "{err}"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), before);
+
+    let mut cleared = sample("a");
+    cleared.variables[0].default.clear();
+    save_templates_to(&path, &[cleared, sample("b")]).unwrap();
 
     // A valid edit and the removal of an unreferenced template are fine and return the
     // rule set to apply.

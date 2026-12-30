@@ -16,7 +16,7 @@ import {
 
 const TPL = [
   { id: "adr", name: "ADR", payload: "MSH|^~\\&|X|{{NOW}}||ADR^A19|{{CONTROL_ID}}\rMSA|AA|{{REQ_CONTROL_ID}}", variables: [{ name: "REQ_CONTROL_ID", default: "" }] },
-  { id: "bad", name: "Bad", payload: "A {{UNSET}}", variables: [{ name: "UNSET", default: "" }] },
+  { id: "bad", name: "Bad", payload: "A {{UNSET}}", variables: [] },
   { id: "plain", name: "Plain", payload: "<ACK>", variables: [] },
 ];
 
@@ -84,6 +84,12 @@ test("validation reports each invalid field", () => {
   assert.deepEqual(fields(rule({ action: "hl7_ack", ackType: "AC*" })), ["ackType"]);
   assert.deepEqual(fields(rule({ trigger: "astm_frame", action: "hl7_ack" })), ["action"]);
   assert.deepEqual(fields(rule({ action: "template", templateId: "" })), ["templateId"]);
+});
+
+test("auto reply preview accepts empty defaults but not a wholly empty reply", () => {
+  const template = { payload: "A|{{X}}|B", variables: [{ name: "X", default: "" }] };
+  assert.deepEqual(previewTemplate(template, true), { text: "A||B", problems: [] });
+  assert.match(previewTemplate({ ...template, payload: "{{X}}" }, true).problems[0], /empty/);
 });
 
 test("template references: missing, unresolved variable, REQ_CONTROL_ID outside HL7, unknown library", () => {
