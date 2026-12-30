@@ -571,13 +571,65 @@ async fn export_offers_the_builtins_and_refuses_the_config_file() {
 }
 
 #[tokio::test]
+async fn export_refuses_every_spelling_of_a_config_file_that_does_not_exist_yet() {
+    let (dir, store, _) = import_setup("export-absent-config", "");
+    let folder = dir.file_name().unwrap();
+    for target in [
+        dir.join("CONFIG.json"),
+        dir.join("..").join(folder).join("Config.JSON"),
+        dir.join("config.json."),
+    ] {
+        let result = store.export_templates(&target).await;
+        assert!(result.is_err(), "{}", target.display());
+        assert!(!config_path(&dir).exists());
+    }
+    // The same name in another folder is fine.
+    let other = dir.join("other");
+    fs::create_dir_all(&other).unwrap();
+    store.export_templates(&other.join("config.json")).await.unwrap();
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_file_that_could_not_be_imported_back_is_not_exported() {
+    let dir = temp_dir("export-size");
+    let target = dir.join("export.json");
+    let mut big = sample("a");
+    // Several base64 images: a realistic library must fit.
+    big.payload = "A".repeat(12 * 1024 * 1024);
+    transfer::write_export(&target, &config_path(&dir), &[big.clone()]).unwrap();
+    assert_eq!(transfer::read_import(&target).unwrap()[0].payload, big.payload);
+
+    fs::remove_file(&target).unwrap();
+    big.payload = "A".repeat(transfer::MAX_FILE_BYTES as usize);
+    let err = transfer::write_export(&target, &config_path(&dir), &[big]).unwrap_err();
+    assert!(err.contains("too large"), "{err}");
+    assert!(!target.exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn an_import_refuses_templates_and_variables_that_are_not_objects() {
+    let (dir, store, source) = import_setup("import-positional", "");
+    for content in [
+        r#"[["ignored","ASTM ENQ","","replacement",[],false,false]]"#,
+        r#"[{"name":"N","payload":"{{X}}","variables":[["X","1"]]}]"#,
+    ] {
+        fs::write(&source, content).unwrap();
+        let err = store.import_templates(&source).await.unwrap_err();
+        assert!(err.contains("must be a JSON object"), "{err}");
+    }
+    assert!(!config_path(&dir).exists());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
 async fn an_invalid_import_changes_nothing() {
     let (dir, store, source) = import_setup("import-invalid", "");
     let saved = store.save_templates(&with_builtins(&[sample("a")])).await.unwrap();
     let before = fs::read_to_string(config_path(&dir)).unwrap();
     let good = r#"{"name":"Name a","payload":"changed"}"#;
     let long = format!(r#"[{{"name":"n","payload":"p","variables":"{}"}}]"#, "é".repeat(5000));
-    let huge = " ".repeat(transfer::MAX_IMPORT_BYTES as usize + 1);
     let cases = [
         ("", "not valid JSON"),
         ("{ nope", "not valid JSON"),
@@ -592,7 +644,6 @@ async fn an_invalid_import_changes_nothing() {
             "invalid variable name",
         ),
         (&long, "template #1"),
-        (&huge, "too large"),
     ];
     for (content, expected) in cases {
         fs::write(&source, content).unwrap();
@@ -602,6 +653,11 @@ async fn an_invalid_import_changes_nothing() {
     }
     fs::write(&source, b"[\"\xff\"]").unwrap();
     assert!(store.import_templates(&source).await.is_err());
+    let file = fs::File::create(&source).unwrap();
+    file.set_len(transfer::MAX_FILE_BYTES + 1).unwrap();
+    drop(file);
+    let err = store.import_templates(&source).await.unwrap_err();
+    assert!(err.contains("too large"), "{err}");
     assert!(store.import_templates(&dir.join("absent.json")).await.is_err());
 
     // A template used by a rule may not be replaced by one the rule cannot fill in.

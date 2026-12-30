@@ -19,8 +19,9 @@ use super::document::write_atomic;
 use super::validation::validate_templates;
 use crate::templates::{Template, TemplateId};
 
-/// Far above any real library; protects the app from a wrong file.
-pub(super) const MAX_IMPORT_BYTES: u64 = 10 * 1024 * 1024;
+/// Limit of an export and of an import, so that every export can be imported back. Templates can
+/// hold base64 images, so it is generous: it only protects the app from a wrong file.
+pub(super) const MAX_FILE_BYTES: u64 = 100 * 1024 * 1024;
 /// serde errors can quote file content of any length.
 const MAX_ERROR_CHARS: usize = 300;
 
@@ -37,32 +38,45 @@ pub(super) fn write_export(
     config_path: &Path,
     templates: &[Template],
 ) -> Result<(), String> {
-    if is_same_file(path, config_path) {
+    if is_config_file(path, config_path) {
         return Err("This is the configuration file of the app: choose another file".to_string());
     }
     let text = serde_json::to_string_pretty(templates).map_err(|err| err.to_string())?;
+    check_size(text.len(), "The template library")?;
     write_atomic(path, text.as_bytes())
 }
 
-fn is_same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
+/// The config file may not exist yet, so its name is also looked for in its directory. Any case
+/// and trailing dots or spaces are refused there: Windows treats them as the same name, and
+/// nobody needs such an export elsewhere.
+fn is_config_file(path: &Path, config_path: &Path) -> bool {
+    let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let name = |path: &Path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        name.trim_end_matches(['.', ' ']).to_ascii_lowercase()
+    };
+    resolved(path) == resolved(config_path)
+        || (name(path) == name(config_path)
+            && path.parent().map(resolved) == config_path.parent().map(resolved))
+}
+
+fn check_size(len: usize, what: &str) -> Result<(), String> {
+    if len as u64 > MAX_FILE_BYTES {
+        return Err(format!(
+            "{what} is too large (the limit is {} MB)",
+            MAX_FILE_BYTES / 1024 / 1024
+        ));
     }
+    Ok(())
 }
 
 /// Reads and validates a whole import file. The ids of the result are placeholders.
 pub(super) fn read_import(path: &Path) -> Result<Vec<Template>, String> {
     let mut bytes = Vec::new();
     File::open(path)
-        .and_then(|file| file.take(MAX_IMPORT_BYTES + 1).read_to_end(&mut bytes))
+        .and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes))
         .map_err(|err| format!("Cannot read {}: {err}", path.display()))?;
-    if bytes.len() as u64 > MAX_IMPORT_BYTES {
-        return Err(format!(
-            "The file is too large (the limit is {} MB)",
-            MAX_IMPORT_BYTES / 1024 / 1024
-        ));
-    }
+    check_size(bytes.len(), "The file")?;
     parse_import(&bytes).map_err(|err| match err.char_indices().nth(MAX_ERROR_CHARS) {
         Some((end, _)) => format!("{}…", &err[..end]),
         None => err,
@@ -83,18 +97,28 @@ fn parse_import(bytes: &[u8]) -> Result<Vec<Template>, String> {
     let templates = items
         .into_iter()
         .enumerate()
-        .map(|(index, mut item)| {
-            if let Value::Object(fields) = &mut item {
-                fields.insert("id".to_string(), format!("import-{index}").into());
-            }
-            let mut template: Template = serde_json::from_value(item)
-                .map_err(|err| format!("template #{}: {err}", index + 1))?;
-            template.name = template.name.trim().to_string();
-            Ok(template)
+        .map(|(index, item)| {
+            parse_template(index, item).map_err(|err| format!("template #{}: {err}", index + 1))
         })
         .collect::<Result<Vec<_>, String>>()?;
     validate_templates(&templates)?;
     Ok(templates)
+}
+
+/// serde also reads a struct from an array of its fields in order: only objects are accepted here.
+fn parse_template(index: usize, mut item: Value) -> Result<Template, String> {
+    let fields = item
+        .as_object_mut()
+        .ok_or("a template must be a JSON object")?;
+    if let Some(Value::Array(variables)) = fields.get("variables") {
+        if !variables.iter().all(Value::is_object) {
+            return Err("a variable must be a JSON object".to_string());
+        }
+    }
+    fields.insert("id".to_string(), format!("import-{index}").into());
+    let mut template: Template = serde_json::from_value(item).map_err(|err| err.to_string())?;
+    template.name = template.name.trim().to_string();
+    Ok(template)
 }
 
 /// Applies `imported` to `library` (see the module documentation for the matching rules).

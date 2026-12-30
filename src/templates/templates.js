@@ -1103,6 +1103,17 @@ export async function exportTemplates() {
 }
 
 /**
+ * True when the draft has a variable value that is neither the saved one nor the imported one, e.g.
+ * of a variable that only exists in the unsaved payload. The snapshots do not compare values.
+ */
+function hasUnsavedValues(savedVariables, importedVariables) {
+  const valueIn = (list, name) => list.find((v) => v.name === name)?.default ?? "";
+  return draft.variables.some(
+    (v) => v.default !== valueIn(savedVariables, v.name) && v.default !== valueIn(importedVariables, v.name),
+  );
+}
+
+/**
  * Imports a template file and shows the new library everywhere. Resolves { added, replaced,
  * keptDraft }, or null when cancelled. Unsaved edits are never replaced: keptDraft is the name of
  * the edited template when the import overwrote its saved version.
@@ -1123,13 +1134,15 @@ export async function importTemplates() {
 
   const { config, added, replaced } = result;
   const wasDirty = isDirty();
+  const savedVariables = templates.find((t) => t.id === draft?.id)?.variables ?? [];
   templates = config.templates;
   for (const id of replaced) liveVariables.delete(id);
   let keptDraft = null;
   if (draft && replaced.includes(draft.id)) {
     const imported = cloneForEditor(templates.find((t) => t.id === draft.id));
-    baseline = snapshot(imported);
-    if (wasDirty && isDirty()) keptDraft = draft.name.trim() || "Untitled";
+    // A null baseline keeps the draft unsaved even when only a value differs.
+    baseline = hasUnsavedValues(savedVariables, imported.variables) ? null : snapshot(imported);
+    if (baseline === null || (wasDirty && isDirty())) keptDraft = draft.name.trim() || "Untitled";
     else draft = imported;
   }
   publishSavedTemplates(templates);

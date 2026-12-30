@@ -1107,6 +1107,37 @@ test("import keeps the unsaved edits of an overwritten template; discarding show
   assert.equal(getNode("tpl-payload").value, "IMPORTED");
 });
 
+test("import keeps an unsaved variable value even when the imported payload equals the edited one", async () => {
+  await boot();
+  const actions = await settings();
+  open("Beta");
+  getNode("tpl-payload").type("BETA {{NEW}}");
+  const input = () => getNode("tpl-vars").find((n) => n.tag === "input")[0];
+  input().value = "typed";
+  input().fire("input");
+  await tick();
+  const next = [SEED[0], { ...SEED[1], payload: "BETA {{NEW}}", variables: [{ name: "NEW", default: "file" }] }];
+  ipc.handler = async (cmd) => (cmd === "import_templates" ? imported(next, [], ["b"]) : undefined);
+  await actions.importTemplates();
+  assert.equal(input().value, "typed");
+  assert.equal(getNode("tpl-dirty").hidden, false, "still an unsaved change");
+  assert.match(settingsResult().textContent, /unsaved changes to “Beta” were kept/);
+
+  open("Alpha");
+  assert.equal(guard().hidden, false);
+  getNode("tpl-guard-discard").fire("click");
+  open("Beta");
+  assert.equal(input().value, "file");
+
+  // A value that was saved, or that equals the imported one, is not an unsaved change.
+  getNode("tpl-payload").type("BETA {{NEW}}{{MORE}}");
+  const again = [SEED[0], { ...next[1], payload: "BETA {{NEW}}{{MORE}}", variables: [{ name: "NEW", default: "v2" }, { name: "MORE", default: "m" }] }];
+  ipc.handler = async (cmd) => (cmd === "import_templates" ? imported(again, [], ["b"]) : undefined);
+  await actions.importTemplates();
+  assert.equal(input().value, "v2");
+  assert.equal(getNode("tpl-dirty").hidden, true);
+});
+
 test("a failed or cancelled import changes nothing and unlocks the editor", async () => {
   await boot();
   const actions = await settings();
