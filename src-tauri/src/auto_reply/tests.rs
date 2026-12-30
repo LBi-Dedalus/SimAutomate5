@@ -523,6 +523,25 @@ fn autobuild_leaves_already_framed_or_unrecognised_templates_unchanged() {
 }
 
 #[test]
+fn autobuild_preserves_leading_frame_data_and_unframed_request_bytes() {
+    let request = msg("ADT^A01", "R1 ", "");
+    for prefix in [" ", "<CR>"] {
+        let payload = format!("{prefix}\nMSH|A\nMSA|AA|{{{{REQ_CONTROL_ID}}}}");
+        let template = tpl("t", &payload, &[]);
+        let frames = template_reply_frames(with_autobuild(template, false), &request);
+        assert_eq!(frames[0], translate::ControlTokenEncoder::encode_all(prefix));
+        assert_eq!(frames[2], b"MSA|AA|R1 ");
+    }
+}
+
+#[test]
+fn template_labels_do_not_become_control_tokens() {
+    let template = tpl("t", "NTE|<{{LABEL}}>", &[("LABEL", "CR")]);
+    let frames = template_reply_frames(template, &msg("ADT^A01", "R1", ""));
+    assert_eq!(frames, vec![b"NTE|<CR>".to_vec()]);
+}
+
+#[test]
 fn autobuild_template_builds_a_single_mllp_frame_with_the_request_id() {
     let payload = "MSH|^~\\&|X||ADR^A19|C1\nMSA|AA|{{REQ_CONTROL_ID}}\n";
     let request = msg("ADT^A01", "R1", "");
@@ -698,12 +717,19 @@ fn request_control_id_is_echoed_byte_for_byte_even_when_not_utf8() {
 // ── Template compilation ───────────────────────────────────────────────
 
 #[test]
+fn template_empty_defaults_preserve_field_separators_without_empty_frames() {
+    let template = tpl("t", "{{X}}\nA|{{X}}|B", &[("X", "")]);
+    let frames = template_reply_frames(template, &msg("ADT^A01", "REQ1", ""));
+    assert_eq!(frames, vec![b"A||B".to_vec()]);
+}
+
+#[test]
 fn template_problems_are_rejected_at_compile_time_naming_the_rule() {
     let cases: Vec<(Template, &str)> = vec![
         (tpl("t", "A {{BROKEN", &[]), "malformed"),
         (tpl("t", "A }} B", &[]), "malformed"),
         (tpl("t", "A {{X}}", &[]), "unresolved"),
-        (tpl("t", "A {{X}}", &[("X", "")]), "unresolved"),
+        (tpl("t", "{{X}}", &[("X", "")]), "empty"),
         (tpl("t", "A {{X}}", &[("X", "a\nb")]), "line break"),
         (tpl("t", "", &[]), "empty"),
     ];

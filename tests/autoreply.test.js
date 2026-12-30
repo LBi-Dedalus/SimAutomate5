@@ -393,7 +393,7 @@ test("template dropdown shows only SAVED templates and follows library events", 
 });
 
 test("a template that cannot be used as an automatic response is rejected before save", async () => {
-  const broken = { id: "bad", name: "Bad", description: "", payload: "A {{X}}", variables: [{ name: "X", default: "" }] };
+  const broken = { id: "bad", name: "Bad", description: "", payload: "A {{X}}", variables: [] };
   await fresh({ enabled: false, rules: [] }, [...TEMPLATES, broken]);
   addRule({ name: "Uses bad", type: "*", template: "bad" });
   assert.match(errorsText(), /Unresolved variable\(s\): X/);
