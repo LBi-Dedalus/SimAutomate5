@@ -1027,6 +1027,24 @@ test("a new unsaved template has no 'unsaved' badge on its card", async () => {
   );
 });
 
+test("search matches template titles only, never their content", async () => {
+  await boot([
+    { id: "a", name: "Driver 4021", description: "", payload: "ORDER", variables: [] },
+    { id: "b", name: "Image result", description: "", payload: "OBX|1|ED|^Base64^iVBOR4021AAAB", variables: [] },
+  ]);
+  const listed = () => getNode("tpl-list").find((n) => n.classes?.has("nm-t")).map((n) => n.textContent);
+
+  getNode("tpl-search").type("4021");
+  assert.deepEqual(listed(), ["Driver 4021"]);
+  getNode("tpl-search").type("  dRiVeR ");
+  assert.deepEqual(listed(), ["Driver 4021"], "case and surrounding spaces are ignored");
+  getNode("tpl-search").type("base64");
+  assert.deepEqual(listed(), []);
+  assert.match(getNode("tpl-list").text, /No match/);
+  getNode("tpl-search").type("");
+  assert.equal(cards().length, 2);
+});
+
 test("a search that excludes the open template still lists it, so it stays deletable", async () => {
   await boot();
   open("Beta");
