@@ -1,0 +1,25 @@
+<script type="after-include" src="settings/settings.js"></script>
+<div>
+  <form method="dialog">
+    <h4 id="settings-title">Settings</h4>
+    <!-- One .setting per action; its button runs a handler of settings.js. -->
+    <div class="setting">
+      <div>
+        <b>Export templates</b>
+        <small>Save all saved templates to a JSON file.</small>
+      </div>
+      <button type="button" class="outline small" data-action="click:settings.exportTemplates">Export…</button>
+    </div>
+    <div class="setting">
+      <div>
+        <b>Import templates</b>
+        <small>Add the templates of a JSON file. Templates with the same name are overwritten.</small>
+      </div>
+      <button type="button" class="outline small" data-action="click:settings.importTemplates">Import…</button>
+    </div>
+    <p id="settings-result" class="hidden" role="status" aria-live="polite"></p>
+    <div class="hstack gap-2 justify-end">
+      <button type="submit" class="small">Close</button>
+    </div>
+  </form>
+</div>

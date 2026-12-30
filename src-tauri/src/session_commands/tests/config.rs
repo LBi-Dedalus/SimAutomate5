@@ -141,3 +141,34 @@ async fn the_manager_ignores_a_configuration_older_than_the_one_it_runs() {
     peer.write_all(&[0x05]).await.unwrap();
     expect_silence(&mut peer).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_import_updates_the_rules_of_running_sessions() {
+    let cfg = TestConfig::new();
+    let mut template = config_store::builtin_templates().remove(2);
+    template.id = "mine".into();
+    template.name = "Mine".into();
+    template.payload = "<ACK>".into();
+    cfg.store.set_auto_reply_enabled(false).await.unwrap();
+    let mut library = config_store::builtin_templates();
+    library.push(template);
+    cfg.store.save_templates(&library).await.unwrap();
+    let (sink, state) = setup();
+    let action = AutoReplyAction::Template { template_id: "mine".into() };
+    let rules = auto_reply_config(true, vec![rule("r", AutoReplyTrigger::AstmEnq, action, 0)]);
+    let saved = save_auto_reply(&cfg.store, &state, &rules).await.unwrap();
+    let mut peer = connected_client(&sink, &state, "s").await;
+    peer.write_all(&[0x05]).await.unwrap();
+    assert_eq!(collect(&mut peer, 500).await, vec![0x06]);
+
+    let source = cfg.path.with_file_name("import.json");
+    std::fs::write(&source, r#"[{"id":"x","name":"Mine","payload":"<NAK>"}]"#).unwrap();
+    let import = import_templates(&cfg.store, &state, &source).await.unwrap();
+    assert!(import.config.revision > saved.revision);
+    let json = serde_json::to_value(&import).unwrap();
+    assert_eq!(json["replaced"], serde_json::json!(["mine"]));
+    assert_eq!(json["added"], serde_json::json!([]));
+    assert_eq!(json["config"]["revision"], import.config.revision);
+    peer.write_all(&[0x05]).await.unwrap();
+    assert_eq!(collect(&mut peer, 500).await, vec![0x15]);
+}

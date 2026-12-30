@@ -31,10 +31,11 @@ test("the label is written once: a session change has nothing that rewrites it",
   assert.doesNotMatch(ui, /app-version|side-endpoint/);
 });
 
-test("the sidebar footer holds only the version label; status pills stay in the session view", () => {
+test("the sidebar footer holds the version label and the settings button; status pills stay in the session view", () => {
   const html = readMarkup();
   const footer = html.match(/<aside id="sidebar">[\s\S]*?<footer>([\s\S]*?)<\/footer>/)[1];
   assert.match(footer, /id="app-version"/);
+  assert.match(footer, /id="settings-open"[^>]*data-action="click:settings.open"[^>]*aria-label="Settings"/);
   assert.doesNotMatch(footer, /data-status-pill|id="status"|side-endpoint/);
   assert.doesNotMatch(html, /side-endpoint/);
   assert.match(html, /data-status-pill/, "the Session view keeps its connection indicator");

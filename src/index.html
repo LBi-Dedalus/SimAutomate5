@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="./templates/templates.css" />
     <link rel="stylesheet" href="./autoreply/autoreply.css" />
     <link rel="stylesheet" href="./autobuild/autobuild.css" />
+    <link rel="stylesheet" href="./settings/settings.css" />
     <!-- include.js loads the data-include markup, then imports every <script type="after-include"> of
          the page and of the included views, in document order (they are inert for the browser until
          then). The common scripts are listed here, the view scripts in their <view>.html. config.js
@@ -54,6 +55,7 @@
 
         <footer>
           <small id="app-version" class="app-version"></small>
+          <button type="button" id="settings-open" class="ghost icon" data-action="click:settings.open" aria-label="Settings" aria-haspopup="dialog">⚙</button>
         </footer>
       </aside>
 
@@ -80,5 +82,6 @@
 
     <dialog id="close-confirm" closedby="any" data-include="session/close-confirm.html"></dialog>
     <dialog id="rename-dialog" closedby="any" aria-labelledby="rename-title" data-include="session/rename-dialog.html"></dialog>
+    <dialog id="settings-dialog" closedby="any" aria-labelledby="settings-title" data-include="settings/settings-dialog.html"></dialog>
   </body>
 </html>

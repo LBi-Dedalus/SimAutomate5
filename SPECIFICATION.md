@@ -9,7 +9,7 @@ This application is a Tauri-based desktop app with a Vanilla JS frontend and a R
 ### UI and Theme
 
 - The UI is built with semantic HTML, Oat CSS classes, and project-specific styling (light content area, dark sidebar, teal accents).
-- A labelled left navigation switches between Home, Session, Templates, Auto reply and Autobuild (a dedicated view, not a dialog). The sidebar footer shows a quiet "SimAutomate v<version>" label, read from the running app ("Version unavailable" if that fails); connection status is shown per session in the session list and the Session view.
+- A labelled left navigation switches between Home, Session, Templates, Auto reply and Autobuild (a dedicated view, not a dialog). The sidebar footer shows a quiet "SimAutomate v<version>" label, read from the running app ("Version unavailable" if that fails), and a ⚙ button that opens the Settings dialog from any view (see Template import and export); connection status is shown per session in the session list and the Session view.
 - Home offers quick connect (Client/Server, host/port; there is no protocol selector), and recent endpoints.
 - Session shows the conversation of the selected session (bubbles plus system lines), its composer with control-character buttons, and an always-docked message inspector (Parsed/Raw/Hex of the selected message).
 - Multiple sessions can be open at once (client and server, any mix). The sidebar has a **Sessions** list (selected row, endpoint, mode, status, unread badge for background traffic, a close button, and a `＋` button that goes to Home) next to the **Recent servers** shortcuts.
@@ -32,6 +32,11 @@ Connection-details tooltip: session rows, recent sidebar items and recent cards 
   - Built-in templates (HL7 QRY^A19, HL7 ACK^O21, ASTM ENQ, ASTM EOT) are offered only when the file or the `templates` key is absent. They are not written until the user saves, and an empty list stays empty.
   - A malformed config file or malformed template list is reported as an error and is never overwritten.
   - Writes are atomic (temp file in the same directory, then rename); the directory is created when needed.
+- Template import and export (Settings dialog; one action at a time, its result or error is shown in the dialog, cancelling the file dialog is silent). The native file dialogs, the file access and the merge are in the backend, so the webview needs no file or dialog permission.
+  - Export writes the saved templates (built-ins included while none are saved) as a JSON array of the objects stored under `templates`. Unsaved editor changes are not included, and the dialog says so. The app's own `config.json` is refused as a destination.
+  - Import reads such an array (UTF-8, at most 10 MB, at least one template). The `id` of each template is ignored and may be absent. Names are trimmed and compared case-sensitively: a match overwrites every field of the saved template, which keeps its id and position; the others are appended with new ids. When several templates share a name, the n-th one in the file overwrites the n-th saved one, and any left over in the file are added.
+  - Import is all or nothing: an unreadable, malformed or invalid file (same validation as a save, unknown fields refused), or a template that would break an auto reply rule (default rules included), changes nothing. Templates that are not in the file are never removed; importing while only the built-ins are offered saves them too.
+  - An import waits for a pending save of variable values and locks the editor while it runs. The template list, the open template, the auto reply template choices and the running rules are then refreshed. Unsaved editor changes are kept, even if the saved version was overwritten: the dialog says so, and saving them replaces the imported version.
 - Templates use `{{NAME}}` variables, distinct from `<CR>`-style control tokens. `{{NOW}}` (yyyyMMddHHmmss) and `{{CONTROL_ID}}` are resolved once when the template is loaded in the composer or sent; other variables use the values entered in the editor. Unresolved variables block loading and sending. A real line break in a payload outside an HL7/MLLP frame is sent as separate writes (`enqueue_message` splits it); an HL7/MLLP frame (`<VT>` … `<FS>` plus a following `<CR>`) is always one write, see Messages.
 - Unsaved template edits are protected: leaving the editor, selecting another template, or creating a new one asks to save or discard.
 - Templates page actions: the header shows the name and the protocol badge; while the draft has unsaved changes a floating pill at the bottom of the editor offers **Save** with an "Unsaved changes" label; the footer keeps only **Load in composer** and the split **Send** button (see Sessions). Delete is a ✕ button on the selected template's card (two clicks: the first turns it into "Sure?" for 4 s, the second deletes); the open template stays listed even when the search filter would hide it.
@@ -172,6 +177,8 @@ The application includes an Autobuild helper for constructing ASTM and MLLP mess
   - `log_frontend`
   - `load_config` (effective templates and auto reply rules; defaults for missing keys)
   - `save_templates` (refused when it would break an auto reply rule; refreshes the running rules; returns the effective config)
+  - `export_templates` (asks for the file; returns `{ count, path }`, or null when cancelled)
+  - `import_templates` (asks for the file; returns `{ config, added, replaced }` with the effective config and the template ids, or null when cancelled)
   - `save_auto_reply` (returns the effective config)
   - `set_auto_reply_enabled` (persists only the master switch; returns the effective config)
 - Backend to frontend events:

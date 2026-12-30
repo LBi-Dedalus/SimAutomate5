@@ -1,0 +1,42 @@
+#settings-dialog {
+  max-width: 460px;
+
+  & h4 {
+    margin-bottom: var(--space-3);
+  }
+
+  & .setting {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-3) 0;
+    border-top: 1px solid var(--line);
+
+    & > div {
+      flex: 1;
+      min-width: 0;
+    }
+
+    & small {
+      display: block;
+    }
+
+    & button {
+      flex-shrink: 0;
+      min-width: 84px;
+    }
+  }
+}
+
+#settings-result {
+  max-height: 30vh;
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-medium);
+  background: color-mix(in srgb, var(--c) var(--tint), var(--paper));
+  color: var(--c);
+  font-size: var(--text-7);
+  white-space: pre-line;
+}
