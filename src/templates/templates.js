@@ -541,12 +541,17 @@ async function onDelete() {
   renderAll();
 }
 
+// String.trim() would also discard protocol bytes such as VT.
+function isBlankPayload(text) {
+  return !/[^ \t\r\n]/.test(text);
+}
+
 /** Resolves once for this explicit action, so preview and result are identical. */
 function resolveNow() {
   ctx = makeContext();
   const result = resolveTemplate(draft.payload, manualValues(syncVariables(draft.payload, draft.variables)), ctx);
   renderPreview(result);
-  return result.ok && result.text.trim() !== "" ? result : null;
+  return result.ok && !isBlankPayload(result.text) ? result : null;
 }
 
 async function loadInComposer() {
@@ -1028,7 +1033,7 @@ function renderPreview(result) {
     resolveTemplate(draft.payload, manualValues(syncVariables(draft.payload, draft.variables)), ctx);
   const validity = $("tpl-validity");
   validity.replaceChildren();
-  const blank = resolved.text.trim() === "";
+  const blank = isBlankPayload(resolved.text);
   if (resolved.ok && (blank || resolved.empty.length)) {
     validity.className = "warn";
     const warnings = [];

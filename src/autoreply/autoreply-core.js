@@ -198,13 +198,13 @@ function valuesFor(template, requestValue) {
 /** Why a saved template cannot be used as an automatic response (same rules as the backend). */
 export function templateProblems(template, requestAvailable) {
   const problems = [];
+  // Rust splits lines before substitution, so a lone CR remains frame data.
   const resolved = resolveTemplate(
-    template.payload,
+    template.payload.replaceAll("\r\n", "\n"),
     valuesFor(template, "REQ"),
     makeContext(),
   );
-  // Rust's str::lines drops line endings, not spaces within a frame.
-  if (/^(?:\r?\n)*$/.test(resolved.text)) problems.push("The template payload is empty.");
+  if (!/[^\n]/.test(resolved.text)) problems.push("The template payload is empty.");
   problems.push(...resolved.errors);
   if (!requestAvailable && extractVariables(template.payload).includes("REQ_CONTROL_ID")) {
     problems.push("{{REQ_CONTROL_ID}} is only available for HL7 message rules.");

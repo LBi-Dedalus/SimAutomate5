@@ -523,23 +523,22 @@ fn autobuild_leaves_already_framed_or_unrecognised_templates_unchanged() {
 }
 
 #[test]
-fn autobuild_detects_the_protocol_after_blank_resolved_lines() {
-    let request = msg("ADT^A01", "R1", "");
-    for payload in ["MSH|A\nMSA|AA", "H|A\nL|1"] {
-        let prefixed = format!("{{{{PREFIX}}}} \n\t\n{payload}");
-        let template = tpl("t", &prefixed, &[("PREFIX", "")]);
-        assert_eq!(
-            template_reply_frames(with_autobuild(template, false), &request),
-            template_reply_frames(with_autobuild(tpl("t", payload, &[]), false), &request)
-        );
+fn autobuild_preserves_leading_frame_data_and_unframed_request_bytes() {
+    let request = msg("ADT^A01", "R1 ", "");
+    for prefix in [" ", "<CR>"] {
+        let payload = format!("{prefix}\nMSH|A\nMSA|AA|{{{{REQ_CONTROL_ID}}}}");
+        let template = tpl("t", &payload, &[]);
+        let frames = template_reply_frames(with_autobuild(template, false), &request);
+        assert_eq!(frames[0], translate::ControlTokenEncoder::encode_all(prefix));
+        assert_eq!(frames[2], b"MSA|AA|R1 ");
     }
 }
 
 #[test]
-fn empty_defaults_join_authored_control_tokens_but_not_request_bytes() {
-    let template = tpl("t", "<A{{X}}CK>|<A{{REQ_CONTROL_ID}}>", &[("X", "")]);
-    let frames = template_reply_frames(template, &msg("ADT^A01", "CK", ""));
-    assert_eq!(frames, vec![b"\x06|<ACK>".to_vec()]);
+fn template_labels_do_not_become_control_tokens() {
+    let template = tpl("t", "NTE|<{{LABEL}}>", &[("LABEL", "CR")]);
+    let frames = template_reply_frames(template, &msg("ADT^A01", "R1", ""));
+    assert_eq!(frames, vec![b"NTE|<CR>".to_vec()]);
 }
 
 #[test]

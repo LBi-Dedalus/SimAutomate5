@@ -91,6 +91,7 @@ test("auto reply preview accepts empty defaults but not a wholly empty reply", (
   assert.deepEqual(previewTemplate(template, true), { text: "A||B", problems: [] });
   assert.match(previewTemplate({ ...template, payload: "{{X}}" }, true).problems[0], /empty/);
   assert.match(previewTemplate({ ...template, payload: "{{X}}\r\n{{X}}" }, true).problems[0], /empty/);
+  assert.deepEqual(previewTemplate({ ...template, payload: "\r{{X}}\n" }, true).problems, []);
 });
 
 test("auto reply validation preserves a space-only default as frame data", () => {
