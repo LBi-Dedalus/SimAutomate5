@@ -783,6 +783,28 @@ test("save, delete and send show no confirmation banner and clear a previous err
   assert.equal(getNode("tpl-banner").hidden, true, "delete: no banner");
 });
 
+test("blank resolved templates never build, send, navigate or replace the draft", async () => {
+  const { store, ids } = await twoSessions();
+  store.select(ids[0]);
+  await openFresh("Alpha");
+  store.get(ids[0]).draft = "unsent";
+  ipc.calls = [];
+  for (const payload of ["{{A}}", "{{A}}\n{{B}} "]) {
+    getNode("tpl-payload").type(payload);
+    if (payload.includes("B")) check("tpl-autobuild", true);
+    getNode("tpl-send").fire("click");
+    await tick();
+    getNode("tpl-load").fire("click");
+    await tick();
+    assert.equal(sends().length, 0);
+    assert.equal(abCalls().length, 0);
+    assert.equal(store.get(ids[0]).draft, "unsent");
+    assert.equal(currentView(), "templates");
+    assert.match(getNode("tpl-validity").textContent, /nothing to send/i);
+    assert.match(getNode("tpl-validity").textContent, /Empty variables: A/);
+  }
+});
+
 test("clearing a variable warns without blocking preview, send or composer load", async () => {
   const { store, ids } = await twoSessions();
   store.select(ids[0]);

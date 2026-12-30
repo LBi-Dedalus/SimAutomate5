@@ -523,6 +523,26 @@ fn autobuild_leaves_already_framed_or_unrecognised_templates_unchanged() {
 }
 
 #[test]
+fn autobuild_detects_the_protocol_after_blank_resolved_lines() {
+    let request = msg("ADT^A01", "R1", "");
+    for payload in ["MSH|A\nMSA|AA", "H|A\nL|1"] {
+        let prefixed = format!("{{{{PREFIX}}}} \n\t\n{payload}");
+        let template = tpl("t", &prefixed, &[("PREFIX", "")]);
+        assert_eq!(
+            template_reply_frames(with_autobuild(template, false), &request),
+            template_reply_frames(with_autobuild(tpl("t", payload, &[]), false), &request)
+        );
+    }
+}
+
+#[test]
+fn empty_defaults_join_authored_control_tokens_but_not_request_bytes() {
+    let template = tpl("t", "<A{{X}}CK>|<A{{REQ_CONTROL_ID}}>", &[("X", "")]);
+    let frames = template_reply_frames(template, &msg("ADT^A01", "CK", ""));
+    assert_eq!(frames, vec![b"\x06|<ACK>".to_vec()]);
+}
+
+#[test]
 fn autobuild_template_builds_a_single_mllp_frame_with_the_request_id() {
     let payload = "MSH|^~\\&|X||ADR^A19|C1\nMSA|AA|{{REQ_CONTROL_ID}}\n";
     let request = msg("ADT^A01", "R1", "");

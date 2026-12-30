@@ -90,6 +90,12 @@ test("auto reply preview accepts empty defaults but not a wholly empty reply", (
   const template = { payload: "A|{{X}}|B", variables: [{ name: "X", default: "" }] };
   assert.deepEqual(previewTemplate(template, true), { text: "A||B", problems: [] });
   assert.match(previewTemplate({ ...template, payload: "{{X}}" }, true).problems[0], /empty/);
+  assert.match(previewTemplate({ ...template, payload: "{{X}}\r\n{{X}}" }, true).problems[0], /empty/);
+});
+
+test("auto reply validation preserves a space-only default as frame data", () => {
+  const template = { payload: "{{X}}", variables: [{ name: "X", default: " " }] };
+  assert.deepEqual(previewTemplate(template, true), { text: " ", problems: [] });
 });
 
 test("template references: missing, unresolved variable, REQ_CONTROL_ID outside HL7, unknown library", () => {

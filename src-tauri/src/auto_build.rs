@@ -20,20 +20,20 @@ pub fn auto_build(input: String, astm_ending: AstmEndingMode) -> String {
 }
 
 pub fn auto_build_from_raw(frames: Vec<Vec<u8>>, astm_ending: AstmEndingMode) -> Vec<Vec<u8>> {
-    let Some(first_line) = frames.first() else {
+    let Some(first_line) = frames
+        .iter()
+        .map(|line| line.trim_ascii_start())
+        .find(|line| !line.is_empty())
+    else {
         return frames;
     };
 
-    let decoded_first_line = String::from_utf8_lossy(first_line);
-    let trimmed_first_line =
-        decoded_first_line.trim_start_matches(|c| char::is_ascii_whitespace(&c));
-
-    if trimmed_first_line.starts_with("H|") {
+    if first_line.starts_with(b"H|") {
         let autobuilt = build_astm_raw(&frames, astm_ending);
         return autobuilt;
     }
 
-    if trimmed_first_line.starts_with("MSH|") {
+    if first_line.starts_with(b"MSH|") {
         let autobuilt = build_mllp_raw(&frames);
         return vec![autobuilt.concat()];
     }

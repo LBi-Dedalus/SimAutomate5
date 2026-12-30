@@ -78,26 +78,38 @@ fn scan_placeholders(source: &str) -> Result<Vec<Token<'_>>, String> {
     Ok(tokens)
 }
 
+// Encode adjacent authored fragments together, never across a runtime value.
+fn flush_authored(text: &mut String, parts: &mut Vec<FramePart>) {
+    if !text.is_empty() {
+        parts.push(FramePart::Bytes(
+            translate::ControlTokenEncoder::encode_all(text),
+        ));
+        text.clear();
+    }
+}
+
 impl CompiledTemplate {
     pub(super) fn compile(template: &Template, request_available: bool) -> Result<Self, String> {
         let mut frames = Vec::new();
         let mut unresolved: BTreeSet<&str> = BTreeSet::new();
         for line in template.payload.lines() {
             let mut parts = Vec::new();
+            let mut authored = String::new();
             for token in scan_placeholders(line)? {
-                match token {
-                    Token::Text(text) => parts.push(FramePart::Bytes(
-                        translate::ControlTokenEncoder::encode_all(text),
-                    )),
-                    Token::Var("NOW") => parts.push(FramePart::Now),
-                    Token::Var("CONTROL_ID") => parts.push(FramePart::ControlId),
+                let runtime = match token {
+                    Token::Text(text) => {
+                        authored.push_str(text);
+                        continue;
+                    }
+                    Token::Var("NOW") => FramePart::Now,
+                    Token::Var("CONTROL_ID") => FramePart::ControlId,
                     Token::Var("REQ_CONTROL_ID") => {
                         if !request_available {
                             return Err(
                                 "{{REQ_CONTROL_ID}} is only available for HL7 message rules".into(),
                             );
                         }
-                        parts.push(FramePart::RequestControlId);
+                        FramePart::RequestControlId
                     }
                     Token::Var(name) => {
                         let Some(default) = template
@@ -111,17 +123,17 @@ impl CompiledTemplate {
                         };
                         if default.contains('\r') || default.contains('\n') {
                             return Err(format!(
-                            "the default of {name} contains a line break (it would split the frame)"
-                        ));
-                        }
-                        if !default.is_empty() {
-                            parts.push(FramePart::Bytes(
-                                translate::ControlTokenEncoder::encode_all(default),
+                                "the default of {name} contains a line break (it would split the frame)"
                             ));
                         }
+                        authored.push_str(default);
+                        continue;
                     }
-                }
+                };
+                flush_authored(&mut authored, &mut parts);
+                parts.push(runtime);
             }
+            flush_authored(&mut authored, &mut parts);
             if !parts.is_empty() {
                 frames.push(parts);
             }

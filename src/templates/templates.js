@@ -546,13 +546,13 @@ function resolveNow() {
   ctx = makeContext();
   const result = resolveTemplate(draft.payload, manualValues(syncVariables(draft.payload, draft.variables)), ctx);
   renderPreview(result);
-  return result;
+  return result.ok && result.text.trim() !== "" ? result : null;
 }
 
 async function loadInComposer() {
   if (!draft || delivering) return;
   const result = resolveNow();
-  if (!result.ok) return;
+  if (!result) return;
   // Captured now, before any await: the text goes to the session selected at this moment.
   const target = activeSessionId();
   if (!target) {
@@ -584,7 +584,7 @@ async function loadInComposer() {
 async function sendNow(sessionId = null) {
   if (!draft || delivering) return;
   const result = resolveNow();
-  if (!result.ok) return;
+  if (!result) return;
   // The destination is captured before awaiting: a session switch cannot redirect the send.
   const target = sessionId ? sendTargetFor(sessionId) : activeSendTarget();
   if (!target) {
@@ -1028,12 +1028,13 @@ function renderPreview(result) {
     resolveTemplate(draft.payload, manualValues(syncVariables(draft.payload, draft.variables)), ctx);
   const validity = $("tpl-validity");
   validity.replaceChildren();
-  if (draft.payload === "") {
+  const blank = resolved.text.trim() === "";
+  if (resolved.ok && (blank || resolved.empty.length)) {
     validity.className = "warn";
-    validity.textContent = "Empty payload: nothing to send.";
-  } else if (resolved.ok && resolved.empty.length) {
-    validity.className = "warn";
-    validity.textContent = `Empty variables: ${resolved.empty.join(", ")}.`;
+    const warnings = [];
+    if (blank) warnings.push("Empty payload: nothing to send.");
+    if (resolved.empty.length) warnings.push(`Empty variables: ${resolved.empty.join(", ")}.`);
+    validity.textContent = warnings.join(" ");
   } else if (resolved.ok) {
     validity.className = "ok";
     validity.textContent = "✓ Ready";
@@ -1041,7 +1042,7 @@ function renderPreview(result) {
     validity.className = "error";
     validity.textContent = resolved.errors.join(" ");
   }
-  renderPreviewBox(resolved);
+  renderPreviewBox(resolved, draft.autobuild && resolved.ok && !blank);
 }
 
 /**
@@ -1052,10 +1053,9 @@ function renderPreview(result) {
  * template (dimmed) or, failing that, the plain resolved text (dimmed), so typing never
  * flickers; a failed build shows the error instead of any text.
  */
-function renderPreviewBox(resolved) {
+function renderPreviewBox(resolved, building) {
   const seq = ++previewSeq;
   const out = $("tpl-preview");
-  const building = draft.autobuild && draft.payload !== "" && resolved.ok;
   if (!building) {
     builtShownFor = null;
     out.className = "raw";

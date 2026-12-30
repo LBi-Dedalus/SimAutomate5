@@ -218,6 +218,21 @@ test("menu lists sessions with state, marks the current one, disables those that
   pressKey("Escape");
 });
 
+test("a menu choice cannot send a blank resolved template or switch sessions", async () => {
+  ipc.calls = [];
+  const payload = getNode("tpl-payload");
+  payload.value = "{{EMPTY}}";
+  payload.fire("input");
+  arrow().fire("click");
+  entryFor(b).fire("click");
+  await tick();
+  assert.deepEqual(sent(), []);
+  assert.equal(currentView(), "templates");
+  assert.equal(store.activeId, a);
+  payload.value = "ALPHA";
+  payload.fire("input");
+});
+
 test("choosing a session sends immediately to that session and closes the menu", async () => {
   ipc.calls = [];
   arrow().fire("click");

@@ -203,7 +203,8 @@ export function templateProblems(template, requestAvailable) {
     valuesFor(template, "REQ"),
     makeContext(),
   );
-  if (resolved.text.trim() === "") problems.push("The template payload is empty.");
+  // Rust's str::lines drops line endings, not spaces within a frame.
+  if (/^(?:\r?\n)*$/.test(resolved.text)) problems.push("The template payload is empty.");
   problems.push(...resolved.errors);
   if (!requestAvailable && extractVariables(template.payload).includes("REQ_CONTROL_ID")) {
     problems.push("{{REQ_CONTROL_ID}} is only available for HL7 message rules.");
