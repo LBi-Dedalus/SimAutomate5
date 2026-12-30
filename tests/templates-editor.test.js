@@ -783,6 +783,65 @@ test("save, delete and send show no confirmation banner and clear a previous err
   assert.equal(getNode("tpl-banner").hidden, true, "delete: no banner");
 });
 
+test("blank resolved templates never build, send, navigate or replace the draft", async () => {
+  const { store, ids } = await twoSessions();
+  store.select(ids[0]);
+  await openFresh("Alpha");
+  store.get(ids[0]).draft = "unsent";
+  ipc.calls = [];
+  for (const payload of ["{{A}}", "{{A}}\n{{B}} "]) {
+    getNode("tpl-payload").type(payload);
+    if (payload.includes("B")) check("tpl-autobuild", true);
+    getNode("tpl-send").fire("click");
+    await tick();
+    getNode("tpl-load").fire("click");
+    await tick();
+    assert.equal(sends().length, 0);
+    assert.equal(abCalls().length, 0);
+    assert.equal(store.get(ids[0]).draft, "unsent");
+    assert.equal(currentView(), "templates");
+    assert.match(getNode("tpl-validity").textContent, /nothing to send/i);
+    assert.match(getNode("tpl-validity").textContent, /Empty variables: A/);
+  }
+});
+
+test("a raw VT is content for preview, send and composer load", async () => {
+  const { store, ids } = await twoSessions();
+  store.select(ids[0]);
+  await openFresh("Alpha");
+  getNode("tpl-payload").type("\x0b{{EMPTY}}");
+  assert.equal(getNode("tpl-validity").textContent, "Empty variables: EMPTY.");
+  getNode("tpl-send").fire("click");
+  await tick();
+  assert.equal(sends().at(-1).args.payload.message, "\x0b");
+  showView("templates", { force: true });
+  getNode("tpl-load").fire("click");
+  await tick();
+  assert.equal(store.get(ids[0]).draft, "\x0b");
+});
+
+test("clearing a variable warns without blocking preview, send or composer load", async () => {
+  const { store, ids } = await twoSessions();
+  store.select(ids[0]);
+  await openFresh("Alpha");
+  const input = () => getNode("tpl-vars").find((n) => n.tag === "input")[0];
+  typeVar(input(), "");
+  await tick();
+  assert.equal(getNode("tpl-validity").textContent, "Empty variables: X.");
+  assert.equal(getNode("tpl-preview").text, "ALPHA ");
+  getNode("tpl-send").fire("click");
+  await tick();
+  assert.equal(sends().at(-1).args.payload.message, "ALPHA ");
+  showView("templates", { force: true });
+  getNode("tpl-load").fire("click");
+  await tick();
+  assert.equal(store.get(ids[0]).draft, "ALPHA ");
+  showView("templates", { force: true });
+  typeVar(input(), "42");
+  assert.match(getNode("tpl-validity").textContent, /Ready/);
+  await tick();
+});
+
 test("changing a variable value persists it without dirtying, guarding or locking the editor", async () => {
   await boot();
   open("Alpha");

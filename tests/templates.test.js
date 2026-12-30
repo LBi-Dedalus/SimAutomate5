@@ -64,14 +64,23 @@ test("resolveTemplate resolves automatic and manual variables once", () => {
   assert.ok(!result.text.includes("\n"));
 });
 
-test("resolveTemplate blocks unresolved, empty and malformed placeholders", () => {
+test("empty manual variables resolve once per occurrence and warn once per name", () => {
+  const result = resolveTemplate("A|{{X}}|{{Y}}|{{X}}", { X: "", Y: "" }, makeContext());
+  assert.equal(result.ok, true);
+  assert.equal(result.text, "A|||");
+  assert.deepEqual(result.empty, ["X", "Y"]);
+  assert.deepEqual(result.missing, []);
+});
+
+test("resolveTemplate blocks unresolved and malformed placeholders", () => {
   const ctx = makeContext();
   const missing = resolveTemplate("a{{X}}b", {}, ctx);
   assert.equal(missing.ok, false);
   assert.deepEqual(missing.missing, ["X"]);
   assert.equal(missing.text, "a{{X}}b");
 
-  assert.equal(resolveTemplate("{{X}}", { X: "" }, ctx).ok, false);
+  assert.equal(resolveTemplate("{{NOW}}", {}, { NOW: "" }).ok, false);
+  assert.equal(resolveTemplate("{{constructor}}", {}, ctx).ok, false);
   assert.equal(resolveTemplate("{{ X }}", {}, ctx).ok, false);
   assert.equal(resolveTemplate("{{X", {}, ctx).ok, false);
 });

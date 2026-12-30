@@ -198,12 +198,13 @@ function valuesFor(template, requestValue) {
 /** Why a saved template cannot be used as an automatic response (same rules as the backend). */
 export function templateProblems(template, requestAvailable) {
   const problems = [];
-  if (template.payload.trim() === "") problems.push("The template payload is empty.");
+  // Rust splits lines before substitution, so a lone CR remains frame data.
   const resolved = resolveTemplate(
-    template.payload,
+    template.payload.replaceAll("\r\n", "\n"),
     valuesFor(template, "REQ"),
     makeContext(),
   );
+  if (!/[^\n]/.test(resolved.text)) problems.push("The template payload is empty.");
   problems.push(...resolved.errors);
   if (!requestAvailable && extractVariables(template.payload).includes("REQ_CONTROL_ID")) {
     problems.push("{{REQ_CONTROL_ID}} is only available for HL7 message rules.");
@@ -229,6 +230,7 @@ export function variableSources(template) {
       return { name, source: name === "NOW" ? "local time yyyyMMddHHmmss" : "unique per reply" };
     }
     if (name === "REQ_CONTROL_ID") return { name, source: "MSH-10 of the received message" };
+    if (defaults[name] === "") return { name, source: "empty string" };
     return { name, source: defaults[name] ? `default “${defaults[name]}”` : "no default value" };
   });
 }

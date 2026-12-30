@@ -100,20 +100,21 @@ impl CompiledTemplate {
                         parts.push(FramePart::RequestControlId);
                     }
                     Token::Var(name) => {
-                        let default = template
+                        let Some(default) = template
                             .variables
                             .iter()
                             .find(|variable: &&TemplateVariable| variable.name == name)
                             .map(|variable| variable.default.as_str())
-                            .unwrap_or("");
+                        else {
+                            unresolved.insert(name);
+                            continue;
+                        };
                         if default.contains('\r') || default.contains('\n') {
                             return Err(format!(
                             "the default of {name} contains a line break (it would split the frame)"
                         ));
                         }
-                        if default.is_empty() {
-                            unresolved.insert(name);
-                        } else {
+                        if !default.is_empty() {
                             parts.push(FramePart::Bytes(
                                 translate::ControlTokenEncoder::encode_all(default),
                             ));
@@ -127,7 +128,7 @@ impl CompiledTemplate {
         }
         if !unresolved.is_empty() {
             return Err(format!(
-                "unresolved variable(s): {} (give them a default value in the template)",
+                "unresolved variable(s): {} (define them in the template)",
                 unresolved.into_iter().collect::<Vec<_>>().join(", ")
             ));
         }
